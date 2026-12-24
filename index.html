@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#185FA5">
+<title>보장지도 출석</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <header id="top">
+    <h1 id="title" title="선생님: 3초 길게 누르기">한국사 보장지도</h1>
+    <div class="sub"><div id="dayline"></div><div id="counts"></div></div>
+    <span id="sync" class="dot" aria-label="시트 연결 상태"></span>
+    <time id="clock">--:--</time>
+  </header>
+  <div id="banner" hidden></div>
+  <main id="grid"></main>
+</div>
+
+<div id="toast" hidden></div>
+<div id="modal" hidden></div>
+<section id="teacher" hidden></section>
+<div id="print"></div>
+
+<script src="app.js"></script>
+</body>
+</html>
