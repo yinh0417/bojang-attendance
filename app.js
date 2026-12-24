@@ -231,54 +231,118 @@ function ask(sid) {
   if (!needs) return askAction(sid);
   if ((locks[sid] || 0) > Date.now()) {
     const left = Math.ceil((locks[sid] - Date.now()) / 1000);
-    modal(`<div class="big">${esc(s.name)}</div><div class="q">반·번호가 여러 번 틀려서 잠시 잠겼어요.</div><div class="note">${left}초 뒤에 다시 해 보세요. 본인이 맞는데 안 되면 선생님께 말씀하세요.</div><div class="btns"><button class="btn-sub" data-a="x">확인</button></div>`);
+    modal(`<div class="big">${esc(s.name)}</div><div class="q">여러 번 틀려서 잠시 잠겼어요.</div><div class="note">${left}초 뒤에 다시 해 보세요. 본인이 맞는데 안 되면 선생님께 말씀하세요.</div><div class="btns"><button class="btn-sub" data-a="x">확인</button></div>`);
     $('modal').querySelector('.btns').onclick = closeModal;
     return;
   }
   verify(s, () => askAction(sid));
 }
+// 비밀번호는 그대로 두지 않고 학생ID와 섞어 해시로만 저장한다 (시트 보관·백업 파일에도 해시만 남음)
+async function pinHash(sid, pin) {
+  const txt = `bojang|${sid}|${pin}`;
+  if (crypto?.subtle) {
+    const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(txt));
+    return [...new Uint8Array(buf)].map(x => x.toString(16).padStart(2, '0')).join('');
+  }
+  let h = 2166136261; for (const c of txt) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619) >>> 0; } return 'f' + h.toString(16);
+}
+const weakPin = p => /^(\d)\1{3}$/.test(p) || '0123456789'.includes(p) || '9876543210'.includes(p);
+function logFail(s, typed) {
+  const n = now(); (ns().fails ||= []).push({ date: dstr(n), time: tstr(n), sid: s.id, typed }); save();
+}
+// 단계: id(처음 한 번 반·번호) → new(새 비밀번호) → again(한 번 더) / 평소에는 pin
 function verify(s, ok) {
   const oneDigitCls = S.students.every(x => String(x.cls).length <= 1);
-  let f = 'cls', v = { cls: '', num: '' };
+  let step = s.pin ? 'pin' : 'id', f = 'cls', v = { cls: '', num: '' }, code = '', first = '';
   const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'del', '0', 'ok'];
-  const m = modal(`<div class="big">${esc(s.name)}</div>
-    <div class="q">본인이 맞으면 <b>반</b>과 <b>번호</b>를 눌러 주세요.</div>
-    <div class="vbox"><button class="vf on" data-f="cls"><span class="v"></span><small>반</small></button><button class="vf" data-f="num"><span class="v"></span><small>번</small></button></div>
-    <div class="vmsg" aria-live="assertive"></div>
+  const m = modal(`<div class="big">${esc(s.name)}</div><div class="q"></div><div class="vwrap"></div><div class="vmsg" aria-live="assertive"></div>
     <div class="pad">${keys.map(k => `<button data-k="${k}" class="${k === 'ok' ? 'k-ok' : k === 'del' ? 'k-del' : ''}">${k === 'ok' ? '확인' : k === 'del' ? '지우기' : k}</button>`).join('')}</div>
-    <div class="btns"><button class="btn-sub" data-a="x">취소</button></div>`);
-  const sheet = m.querySelector('.sheet'), msg = m.querySelector('.vmsg');
-  const draw = () => m.querySelectorAll('.vf').forEach(b => { b.classList.toggle('on', b.dataset.f === f); b.querySelector('.v').textContent = v[b.dataset.f]; });
-  const submit = () => {
-    if (!v.cls || !v.num) { msg.textContent = !v.cls ? '반을 먼저 눌러 주세요.' : '번호를 눌러 주세요.'; return; }
-    if (Number(v.cls) === Number(s.cls) && Number(v.num) === Number(s.num)) { fails[s.id] = 0; ok(); return; }
+    <div class="vhelp"></div><div class="btns"><button class="btn-sub" data-a="x">취소</button></div>`);
+  const sheet = m.querySelector('.sheet'), msg = m.querySelector('.vmsg'), pad = m.querySelector('.pad');
+  const Q = {
+    id: '처음이에요! 본인이 맞으면 <b>반</b>과 <b>번호</b>를 눌러 주세요.',
+    new: '<b>나만의 비밀번호 4자리</b>를 정해 주세요.',
+    again: '같은 비밀번호를 <b>한 번 더</b> 눌러 주세요.',
+    pin: '<b>비밀번호 4자리</b>를 눌러 주세요.'
+  };
+  const H = {
+    id: '확인되면 다음부터 쓸 비밀번호를 정해요.',
+    new: '친구에게 알려 주지 마세요.<br>1111, 1234 같은 쉬운 번호는 안 돼요.',
+    again: '',
+    pin: '비밀번호를 잊었으면 선생님께 말씀하세요.'
+  };
+  const draw = () => {
+    m.querySelector('.q').innerHTML = Q[step];
+    m.querySelector('.vhelp').innerHTML = H[step];
+    m.querySelector('.k-ok').style.visibility = step === 'id' ? '' : 'hidden';
+    const w = m.querySelector('.vwrap');
+    if (step === 'id') {
+      w.innerHTML = `<div class="vbox">${['cls', 'num'].map(k => `<button class="vf ${f === k ? 'on' : ''}" data-f="${k}"><span class="v">${v[k]}</span><small>${k === 'cls' ? '반' : '번'}</small></button>`).join('')}</div>`;
+    } else {
+      w.innerHTML = `<div class="dots">${[0, 1, 2, 3].map(i => `<i class="${i < code.length ? 'on' : ''}"></i>`).join('')}</div>`;
+    }
+  };
+  const shake = () => { sheet.classList.remove('shake'); void sheet.offsetWidth; sheet.classList.add('shake'); navigator.vibrate?.([80, 60, 80]); };
+  const failed = (typed, again) => {
+    shake(); logFail(s, typed);
     fails[s.id] = (fails[s.id] || 0) + 1;
-    const n = now(), list = (ns().fails ||= []);
-    list.push({ date: dstr(n), time: tstr(n), sid: s.id, typed: `${v.cls}반 ${v.num}번` }); save();
-    sheet.classList.remove('shake'); void sheet.offsetWidth; sheet.classList.add('shake');
-    navigator.vibrate?.([80, 60, 80]);
     if (fails[s.id] >= FAIL_MAX) {
       locks[s.id] = Date.now() + LOCK_MS; fails[s.id] = 0;
       msg.textContent = `${FAIL_MAX}번 틀려서 1분 동안 잠겨요. 선생님께 기록이 남아요.`;
-      m.querySelector('.pad').classList.add('off');
+      pad.classList.add('off');
       setTimeout(() => { if (m.contains(sheet)) closeModal(); }, 2500);
       return;
     }
-    msg.textContent = `반·번호가 맞지 않아요. 다시 눌러 주세요. (${FAIL_MAX - fails[s.id]}번 남음)`;
+    msg.textContent = `${again} (${FAIL_MAX - fails[s.id]}번 남음)`;
+  };
+  const doneOk = () => { fails[s.id] = 0; ok(); };
+  const submitId = () => {
+    if (!v.cls || !v.num) { msg.textContent = !v.cls ? '반을 먼저 눌러 주세요.' : '번호를 눌러 주세요.'; return; }
+    if (Number(v.cls) === Number(s.cls) && Number(v.num) === Number(s.num)) { fails[s.id] = 0; step = 'new'; code = ''; draw(); return; }
+    failed(`반·번호 틀림 (${v.cls}반 ${v.num}번)`, '반·번호가 맞지 않아요. 다시 눌러 주세요.');
     v = { cls: '', num: '' }; f = 'cls'; draw();
   };
-  m.querySelector('.vbox').onclick = e => { const b = e.target.closest('.vf'); if (b) { f = b.dataset.f; draw(); } };
-  m.querySelector('.pad').onclick = e => {
+  const fullCode = async () => {
+    if (step === 'new') {
+      if (weakPin(code)) { msg.textContent = '너무 쉬운 번호예요. 다른 4자리로 정해 주세요.'; shake(); code = ''; return draw(); }
+      first = code; code = ''; step = 'again'; return draw();
+    }
+    if (step === 'again') {
+      if (code !== first) { msg.textContent = '처음 누른 번호와 달라요. 새로 정해 주세요.'; shake(); code = ''; first = ''; step = 'new'; return draw(); }
+      pad.classList.add('off');
+      s.pin = await pinHash(s.id, code); s.pinSet = `${today()} ${hm(tstr(now()))}`; save();
+      msg.style.color = 'var(--green)'; msg.textContent = '비밀번호를 정했어요! 다음부터는 이 번호만 누르면 돼요.';
+      return setTimeout(() => { if (m.contains(sheet)) doneOk(); }, 1300);
+    }
+    if (step === 'pin') {
+      pad.classList.add('off');
+      const good = (await pinHash(s.id, code)) === s.pin;
+      pad.classList.remove('off');
+      if (good) return doneOk();
+      code = ''; draw();
+      failed('비밀번호 틀림', '비밀번호가 맞지 않아요.');
+    }
+  };
+  m.querySelector('.vwrap').onclick = e => { const b = e.target.closest('.vf'); if (b) { f = b.dataset.f; draw(); } };
+  pad.onclick = e => {
     const k = e.target.closest('button')?.dataset.k; if (!k) return;
-    msg.textContent = '';
-    if (k === 'ok') return submit();
-    if (k === 'del') { if (v[f]) v[f] = v[f].slice(0, -1); else if (f === 'num') f = 'cls'; draw(); return; }
-    if (v[f].length >= 2) return;
-    v[f] += k;
-    if (f === 'cls' && (oneDigitCls || v.cls.length === 2)) f = 'num';
-    draw();
+    msg.textContent = ''; msg.style.color = '';
+    if (step === 'id') {
+      if (k === 'ok') return submitId();
+      if (k === 'del') { if (v[f]) v[f] = v[f].slice(0, -1); else if (f === 'num') f = 'cls'; return draw(); }
+      if (v[f].length >= 2) return;
+      v[f] += k;
+      if (f === 'cls' && (oneDigitCls || v.cls.length === 2)) f = 'num';
+      return draw();
+    }
+    if (k === 'ok') return;
+    if (k === 'del') { code = code.slice(0, -1); return draw(); }
+    if (code.length >= 4) return;
+    code += k; draw();
+    if (code.length === 4) setTimeout(fullCode, 120);
   };
   m.querySelector('.btns').onclick = e => { if (e.target.closest('button')) closeModal(); };
+  draw();
 }
 function askAction(sid) {
   const s = S.students.find(x => x.id === sid); if (!s) return;
@@ -402,13 +466,16 @@ function tToday() {
 }
 function failBox(d, src) {
   const list = (src.fails || []).filter(x => x.date === d);
-  if (!list.length) return S.settings.verify === false ? '<div class="t-info red">본인 확인(반·번호 입력)이 꺼져 있어요. 설정에서 켤 수 있어요.</div>' : '';
+  if (!list.length) return S.settings.verify === false ? '<div class="t-info red">본인 확인(비밀번호)이 꺼져 있어요. 설정에서 켤 수 있어요.</div>' : '';
   const nm = id => S.students.find(x => x.id === id);
   const by = {};
   list.forEach(x => (by[x.sid] ||= []).push(x));
-  return `<h3>반·번호 확인 실패 ${list.length}건</h3><div class="t-info red">다른 학생 이름을 누르고 틀린 반·번호를 넣었거나, 본인이 잘못 누른 경우예요. 3번 틀리면 그 이름은 1분 동안 잠겨요.</div>
-  <table class="t"><tr><th>누른 이름</th><th>실제 반·번호</th><th>넣은 값</th><th>시각</th></tr>${Object.entries(by).map(([id, xs]) => xs.map((x, i) => `<tr>${i ? '' : `<td rowspan="${xs.length}" class="l"><b>${esc(nm(id)?.name || '?')}</b></td><td rowspan="${xs.length}">${esc(nm(id) ? nm(id).cls + '반 ' + nm(id).num + '번' : '')}</td>`}<td>${esc(x.typed)}</td><td>${hm(x.time)}</td></tr>`).join('')).join('')}</table>`;
+  return `<h3>본인 확인 실패 ${list.length}건</h3><div class="t-info red">다른 학생 이름을 누르고 틀린 비밀번호(처음엔 반·번호)를 넣었거나, 본인이 잘못 누른 경우예요. 3번 틀리면 그 이름은 1분 동안 잠겨요. 비밀번호를 잊은 학생은 '고치기'나 명단 탭에서 초기화하세요.</div>
+  <table class="t"><tr><th>누른 이름</th><th>실제 반·번호</th><th>틀린 내용</th><th>시각</th></tr>${Object.entries(by).map(([id, xs]) => xs.map((x, i) => `<tr>${i ? '' : `<td rowspan="${xs.length}" class="l"><b>${esc(nm(id)?.name || '?')}</b></td><td rowspan="${xs.length}">${esc(nm(id) ? nm(id).cls + '반 ' + nm(id).num + '번' : '')}</td>`}<td>${esc(x.typed)}</td><td>${hm(x.time)}</td></tr>`).join('')).join('')}</table>`;
 }
+const pinCell = s => s.pin
+  ? `<span class="tag in">정함</span> <span style="color:var(--sub);font-size:13px">${esc(s.pinSet || '')}</span> <button class="tb s d" data-pinreset="${esc(s.id)}">초기화</button>`
+  : '<span class="tag">아직 안 정함</span>';
 function editBox(s, d, src) {
   const voided = new Set(src.events.filter(e => e.type === 'void').map(e => e.target));
   const evs = src.events.filter(e => e.sid === s.id && e.date === d && e.type !== 'void').sort((a, b) => sec(a.time) - sec(b.time));
@@ -417,7 +484,8 @@ function editBox(s, d, src) {
     <div class="row" style="margin-top:10px"><select id="eType" style="width:auto"><option value="in">입실</option><option value="out">퇴실</option></select>
     <input type="time" id="eTime" step="60" value="${hm(tstr(now()))}" style="width:auto">
     <input type="text" id="eReason" placeholder="사유 (필수)" style="max-width:280px">
-    <button class="tb p" data-add="${esc(s.id)}">기록 넣기</button></div><div class="warn" id="eErr" style="color:var(--red)"></div></div>`;
+    <button class="tb p" data-add="${esc(s.id)}">기록 넣기</button></div><div class="warn" id="eErr" style="color:var(--red)"></div>
+    <div class="row" style="margin-top:6px;border-top:1px solid #e3e7eb;padding-top:10px">비밀번호: ${pinCell(s)}</div></div>`;
 }
 
 function tTotal() {
@@ -448,12 +516,15 @@ function parseRoster(text) {
   return { out, warn };
 }
 function tRoster() {
-  const cur = S.students.map(s => `<tr><td>${esc(s.grade)}</td><td>${esc(s.dept)}</td><td>${esc(s.cls)}</td><td>${esc(s.num)}</td><td><b>${esc(s.name)}</b></td></tr>`).join('');
+  const cur = S.students.map(s => `<tr><td>${esc(s.grade)}</td><td>${esc(s.dept)}</td><td>${esc(s.cls)}</td><td>${esc(s.num)}</td><td><b>${esc(s.name)}</b></td><td>${pinCell(s)}</td></tr>`).join('');
+  const setN = S.students.filter(s => s.pin).length;
   const text = rosterDraft ?? S.students.map(s => [s.grade, s.dept, s.cls, s.num, s.name].join(', ')).join('\n');
   const p = parseRoster(text);
   return `
   <h3>지금 명단 (${S.students.length}명)</h3>
-  ${S.students.length ? `<table class="t"><tr><th>학년</th><th>학과</th><th>반</th><th>번호</th><th>이름</th></tr>${cur}</table>` : '<div class="t-info">아직 명단이 없어요.</div>'}
+  ${S.students.length ? `<div class="t-info">학생 비밀번호: <b>${setN}명</b> 정함 / ${S.students.length}명. 비밀번호는 선생님도 볼 수 없어요. 잊은 학생은 <b>초기화</b>하면 다음에 이름을 누를 때 반·번호 확인 뒤 새로 정해요.</div>
+  <table class="t"><tr><th>학년</th><th>학과</th><th>반</th><th>번호</th><th>이름</th><th>비밀번호</th></tr>${cur}</table>
+  ${setN ? '<div class="row"><button class="tb d" data-a="pinResetAll">모든 학생 비밀번호 초기화</button></div>' : ''}` : '<div class="t-info">아직 명단이 없어요.</div>'}
   <h3>명단 넣기·고치기</h3>
   <div class="t-info">한 줄에 한 명: <b>학년, 학과, 반, 번호, 이름</b> (쉼표·탭·띄어쓰기 모두 가능, 엑셀에서 복사해 붙여도 돼요). 적은 순서대로 화면에 나와요.</div>
   <textarea id="rosterText" placeholder="1, 스마트팜과, 1, 3, 홍길동">${esc(text)}</textarea>
@@ -477,7 +548,7 @@ function tSettings() {
   <div class="row"><div><label>시작</label><input type="time" id="sStart" value="${st.start}"></div><div><label>끝</label><input type="time" id="sEnd" value="${st.end}"></div><div><label>지각 기준 (이 시각 다음부터 지각)</label><input type="time" id="sLate" value="${st.lateAfter}"></div></div>
   <label>이수 기준 (분) — 학생 화면에는 나오지 않아요</label><input type="number" id="sPass" min="0" step="10" value="${st.passMin ?? ''}" placeholder="분 단위로">
   <label>화면 제목</label><input type="text" id="sTitle" value="${esc(st.title)}">
-  <label class="check"><input type="checkbox" id="sVerify" ${st.verify !== false ? 'checked' : ''}> 본인 확인 — 이름을 누르면 자기 반·번호를 다시 넣어야 입실·퇴실돼요 (대리 출석·장난 방지)</label>
+  <label class="check"><input type="checkbox" id="sVerify" ${st.verify !== false ? 'checked' : ''}> 본인 확인 — 이름을 누르면 자기 비밀번호 4자리를 넣어야 입실·퇴실돼요 (처음 한 번은 반·번호 확인 뒤 비밀번호 정하기, 대리 출석·장난 방지)</label>
   <label>교사 PIN 바꾸기 (비워 두면 그대로)</label><input type="password" id="sPin" inputmode="numeric" maxlength="8" autocomplete="off">
   <div class="row"><button class="tb p" data-a="saveSettings">설정 저장</button><span id="setMsg" style="color:var(--green)"></span></div>
 
@@ -503,6 +574,15 @@ $('teacher').addEventListener('click', e => {
   if (b.dataset.tab) { tab = b.dataset.tab; editSid = null; rosterDraft = null; return renderTeacher(); }
   if (b.dataset.edit) { editSid = editSid === b.dataset.edit ? null : b.dataset.edit; return renderTeacher(); }
   if (b.dataset.void) return voidEvent(b.dataset.void);
+  if (b.dataset.pinreset) {
+    const s = S.students.find(x => x.id === b.dataset.pinreset); if (!s) return;
+    if (!confirm(`${s.name} 학생의 비밀번호를 초기화할까요?\n다음에 이름을 누르면 반·번호를 확인한 뒤 새 비밀번호를 정해요.`)) return;
+    delete s.pin; delete s.pinSet; delete locks[s.id]; fails[s.id] = 0; save(); return renderTeacher();
+  }
+  if (b.dataset.a === 'pinResetAll') {
+    if (!confirm('모든 학생의 비밀번호를 초기화할까요? 학생들이 처음처럼 다시 정해야 해요.')) return;
+    S.students.forEach(s => { delete s.pin; delete s.pinSet; delete locks[s.id]; fails[s.id] = 0; }); save(); return renderTeacher();
+  }
   if (b.dataset.add) return addTeacherEvent(b.dataset.add);
   const a = b.dataset.a, d = today(), src = ns();
   if (a === 'close') closeTeacher();
@@ -573,7 +653,7 @@ function saveRoster() {
   S.students = p.out.map(n => {
     const m = old.find(o => o.name === n.name && o.dept === n.dept) || old.find(o => o.name === n.name);
     if (m) old.splice(old.indexOf(m), 1);
-    return Object.assign({ id: m ? m.id : uid('s') }, n);
+    return Object.assign({ id: m ? m.id : uid('s') }, n, m && m.pin ? { pin: m.pin, pinSet: m.pinSet } : {});
   });
   rosterDraft = null; save(); document.activeElement?.blur(); renderTeacher(); render();
 }
