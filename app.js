@@ -83,7 +83,7 @@ function dayStat(evs, date, sid, live) {
 function statusOf(ds, date, liveToday) {
   if (ds.firstIn) return ds.late ? '지각' : '출석';
   if (date < today() || (date === today() && nowSec() >= sec(S.settings.end))) return '결석';
-  return liveToday ? '아직' : '';
+  return liveToday ? '미입실' : '';
 }
 function noteOf(ds, evs) {
   const n = [];
@@ -136,7 +136,7 @@ function nowRows() {
   const rows = [['학년', '학과', '반', '번호', '이름', '상태', '첫 입실', '마지막 퇴실', '오늘 인정 분', '갱신 ' + d + ' ' + tstr(now())]];
   for (const s of S.students) {
     const ds = dayStat(S.real.events, d, s.id, live);
-    rows.push([s.grade, s.dept, s.cls, s.num, s.name, { in: '참여 중', done: '귀가', none: '아직' }[ds.state], ds.firstIn ? ds.firstIn.time : '', ds.lastOut ? ds.lastOut.time : '', ds.credit, '']);
+    rows.push([s.grade, s.dept, s.cls, s.num, s.name, { in: '참여 중', done: '귀가', none: '미입실' }[ds.state], ds.firstIn ? ds.firstIn.time : '', ds.lastOut ? ds.lastOut.time : '', ds.credit, '']);
   }
   return rows;
 }
@@ -177,7 +177,7 @@ function renderTop() {
   const live = nowSec();
   let a = 0, b = 0, c = 0;
   for (const s of S.students) { const st = dayStat(ns().events, d, s.id, live).state; st === 'in' ? a++ : st === 'done' ? b++ : c++; }
-  $('counts').textContent = S.students.length ? `참여 중 ${a} · 귀가 ${b} · 아직 ${c}` : '';
+  $('counts').textContent = S.students.length ? `참여 중 ${a} · 귀가 ${b} · 미입실 ${c}` : '';
   const ban = $('banner'), closed = ns().days[d]?.closed, after = live >= sec(S.settings.end);
   let msg = '', cls = '';
   if (!S.students.length) { msg = '명단이 없어요. 선생님: 위 제목을 3초 길게 눌러 교사 모드로 들어가세요.'; cls = 'warn'; }
@@ -194,8 +194,9 @@ function renderGrid() {
   layoutGrid();
   g.innerHTML = S.students.map(s => {
     const ds = dayStat(ns().events, d, s.id, live);
-    const st = ds.state === 'in' ? `● ${hm(ds.open.time)} 입실` : ds.state === 'done' ? `✓ 귀가 · 오늘 ${dur(ds.credit)}` : '○ 아직';
-    return `<button class="card ${ds.state === 'none' ? '' : ds.state}" data-id="${esc(s.id)}"><span class="nm">${esc(s.name)}</span><span class="meta">${esc(stLabel(s))}번</span><span class="st">${st}</span></button>`;
+    const st = ds.state === 'in' ? `${hm(ds.open.time)} 입실` : ds.state === 'done' ? `귀가 · 오늘 ${dur(ds.credit)}` : '미입실';
+    const mark = ds.state === 'in' ? '<span class="ok" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>' : '';
+    return `<button class="card ${ds.state}" data-id="${esc(s.id)}">${mark}<span class="nm">${esc(s.name)}</span><span class="meta">${esc(stLabel(s))}번</span><span class="st"><i></i>${st}</span></button>`;
   }).join('');
 }
 // 카드가 가장 크게 보이도록 열 수를 고른다 (가로 화면 13명 → 5열 × 3줄)
