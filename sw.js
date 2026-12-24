@@ -1,5 +1,5 @@
 // 인터넷이 끊겨도 앱이 열리도록 화면 파일을 저장해 둔다. 파일을 고치면 VERSION을 올릴 것.
-const VERSION = 'bojang-v3';
+const VERSION = 'bojang-v4';
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'manifest.json', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', e => {

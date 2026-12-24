@@ -412,6 +412,7 @@ function tSettings() {
 
   <h3>구글 시트 연결</h3>
   <div class="t-info" id="syncInfo">${syncInfo()}</div>
+  <label>연결 정보 한 번에 붙여넣기 (선생님 PC의 '시트-연결.txt' 내용을 통째로 붙여도 돼요)</label><textarea id="sPaste" style="min-height:70px" placeholder="웹 앱 주소와 비밀 열쇠가 들어 있는 글"></textarea>
   <label>Apps Script 웹 앱 주소</label><input type="url" id="sUrl" value="${esc(st.sheetUrl)}" placeholder="https://script.google.com/macros/s/…/exec">
   <label>비밀 열쇠 (시트의 '출석 앱 → 처음 설정' 메뉴에서 나온 값)</label><input type="password" id="sKey" value="${esc(st.sheetKey)}" autocomplete="off">
   <div class="row"><button class="tb p" data-a="saveSheet">저장하고 연결 시험</button><button class="tb" data-a="pushAll">모든 기록 다시 보내기</button><button class="tb" data-a="restoreSheet">시트에서 복원</button></div>
@@ -518,6 +519,13 @@ function saveSettings() {
   const m = $('setMsg'); if (m) m.textContent = '저장했어요';
 }
 async function saveSheet() {
+  const paste = $('sPaste').value;
+  if (paste.trim()) {
+    const u = paste.match(/https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec/);
+    const k = paste.match(/비밀\s*열쇠\s*[:：]\s*([A-Za-z0-9]{12,})/) || paste.replace(u ? u[0] : '', '').match(/\b([A-Za-z0-9]{20,40})\b/);
+    if (u) $('sUrl').value = u[0];
+    if (k) $('sKey').value = k[1];
+  }
   S.settings.sheetUrl = $('sUrl').value.trim(); S.settings.sheetKey = $('sKey').value.trim(); save();
   document.activeElement?.blur(); renderTeacher();
   if (!S.settings.sheetUrl) return;
