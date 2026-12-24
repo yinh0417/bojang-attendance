@@ -30,7 +30,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 /* ---------- 저장 ---------- */
 function blank() {
   return {
-    settings: { days: DEFAULT_DAYS.slice(), start: '10:00', end: '12:00', lateAfter: '10:10', passMin: null, pin: '', sheetUrl: '', sheetKey: '', title: '한국사 보장지도' },
+    settings: { days: DEFAULT_DAYS.slice(), start: '10:00', end: '12:00', lateAfter: '10:10', passMin: null, pin: '', sheetUrl: '', sheetKey: '', title: '한국사 보장지도', verify: true },
     students: [],
     real: { events: [], days: {} },
     practice: { events: [], days: {} },
@@ -196,7 +196,7 @@ function renderGrid() {
     const ds = dayStat(ns().events, d, s.id, live);
     const st = ds.state === 'in' ? `${hm(ds.open.time)} 입실` : ds.state === 'done' ? `귀가 · 오늘 ${dur(ds.credit)}` : '미입실';
     const mark = ds.state === 'in' ? '<span class="ok" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>' : '';
-    return `<button class="card ${ds.state}" data-id="${esc(s.id)}">${mark}<span class="nm">${esc(s.name)}</span><span class="meta">${esc(stLabel(s))}번</span><span class="st"><i></i>${st}</span></button>`;
+    return `<button class="card ${ds.state}" data-id="${esc(s.id)}">${mark}<span class="nm">${esc(s.name)}</span><span class="meta">${esc(s.dept)}</span><span class="st"><i></i>${st}</span></button>`;
   }).join('');
 }
 // 카드가 가장 크게 보이도록 열 수를 고른다 (가로 화면 13명 → 5열 × 3줄)
@@ -221,11 +221,70 @@ function modal(html) { const m = $('modal'); m.innerHTML = `<div class="sheet">$
 function closeModal() { $('modal').hidden = true; $('modal').innerHTML = ''; }
 $('modal').addEventListener('click', e => { if (e.target.id === 'modal') closeModal(); });
 
+/* ---------- 본인 확인: 이름을 누르면 자기 반·번호를 다시 넣어야 한다 ---------- */
+const FAIL_MAX = 3, LOCK_MS = 60000;
+const locks = {}, fails = {};   // 학생별 잠금 시각, 연속 실패 수 (이 화면에서만)
 function ask(sid) {
+  const s = S.students.find(x => x.id === sid); if (!s) return;
+  const d = today(), live = nowSec(), ds = dayStat(ns().events, d, sid, live);
+  const needs = S.settings.verify !== false && !ns().days[d]?.closed && (ds.state === 'in' || live < sec(S.settings.end));
+  if (!needs) return askAction(sid);
+  if ((locks[sid] || 0) > Date.now()) {
+    const left = Math.ceil((locks[sid] - Date.now()) / 1000);
+    modal(`<div class="big">${esc(s.name)}</div><div class="q">반·번호가 여러 번 틀려서 잠시 잠겼어요.</div><div class="note">${left}초 뒤에 다시 해 보세요. 본인이 맞는데 안 되면 선생님께 말씀하세요.</div><div class="btns"><button class="btn-sub" data-a="x">확인</button></div>`);
+    $('modal').querySelector('.btns').onclick = closeModal;
+    return;
+  }
+  verify(s, () => askAction(sid));
+}
+function verify(s, ok) {
+  const oneDigitCls = S.students.every(x => String(x.cls).length <= 1);
+  let f = 'cls', v = { cls: '', num: '' };
+  const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'del', '0', 'ok'];
+  const m = modal(`<div class="big">${esc(s.name)}</div>
+    <div class="q">본인이 맞으면 <b>반</b>과 <b>번호</b>를 눌러 주세요.</div>
+    <div class="vbox"><button class="vf on" data-f="cls"><span class="v"></span><small>반</small></button><button class="vf" data-f="num"><span class="v"></span><small>번</small></button></div>
+    <div class="vmsg" aria-live="assertive"></div>
+    <div class="pad">${keys.map(k => `<button data-k="${k}" class="${k === 'ok' ? 'k-ok' : k === 'del' ? 'k-del' : ''}">${k === 'ok' ? '확인' : k === 'del' ? '지우기' : k}</button>`).join('')}</div>
+    <div class="btns"><button class="btn-sub" data-a="x">취소</button></div>`);
+  const sheet = m.querySelector('.sheet'), msg = m.querySelector('.vmsg');
+  const draw = () => m.querySelectorAll('.vf').forEach(b => { b.classList.toggle('on', b.dataset.f === f); b.querySelector('.v').textContent = v[b.dataset.f]; });
+  const submit = () => {
+    if (!v.cls || !v.num) { msg.textContent = !v.cls ? '반을 먼저 눌러 주세요.' : '번호를 눌러 주세요.'; return; }
+    if (Number(v.cls) === Number(s.cls) && Number(v.num) === Number(s.num)) { fails[s.id] = 0; ok(); return; }
+    fails[s.id] = (fails[s.id] || 0) + 1;
+    const n = now(), list = (ns().fails ||= []);
+    list.push({ date: dstr(n), time: tstr(n), sid: s.id, typed: `${v.cls}반 ${v.num}번` }); save();
+    sheet.classList.remove('shake'); void sheet.offsetWidth; sheet.classList.add('shake');
+    navigator.vibrate?.([80, 60, 80]);
+    if (fails[s.id] >= FAIL_MAX) {
+      locks[s.id] = Date.now() + LOCK_MS; fails[s.id] = 0;
+      msg.textContent = `${FAIL_MAX}번 틀려서 1분 동안 잠겨요. 선생님께 기록이 남아요.`;
+      m.querySelector('.pad').classList.add('off');
+      setTimeout(() => { if (m.contains(sheet)) closeModal(); }, 2500);
+      return;
+    }
+    msg.textContent = `반·번호가 맞지 않아요. 다시 눌러 주세요. (${FAIL_MAX - fails[s.id]}번 남음)`;
+    v = { cls: '', num: '' }; f = 'cls'; draw();
+  };
+  m.querySelector('.vbox').onclick = e => { const b = e.target.closest('.vf'); if (b) { f = b.dataset.f; draw(); } };
+  m.querySelector('.pad').onclick = e => {
+    const k = e.target.closest('button')?.dataset.k; if (!k) return;
+    msg.textContent = '';
+    if (k === 'ok') return submit();
+    if (k === 'del') { if (v[f]) v[f] = v[f].slice(0, -1); else if (f === 'num') f = 'cls'; draw(); return; }
+    if (v[f].length >= 2) return;
+    v[f] += k;
+    if (f === 'cls' && (oneDigitCls || v.cls.length === 2)) f = 'num';
+    draw();
+  };
+  m.querySelector('.btns').onclick = e => { if (e.target.closest('button')) closeModal(); };
+}
+function askAction(sid) {
   const s = S.students.find(x => x.id === sid); if (!s) return;
   const d = today(), live = nowSec(), en = sec(S.settings.end), stt = sec(S.settings.start);
   const ds = dayStat(ns().events, d, sid, live);
-  const head = `<div class="who">${esc(s.dept)} ${esc(s.cls)}반 ${esc(s.num)}번</div><div class="big">${esc(s.name)}</div>`;
+  const head = `<div class="who">${esc(s.dept)}</div><div class="big">${esc(s.name)}</div>`;
   const cancel = '<button class="btn-sub" data-a="x">취소</button>';
   if (ns().days[d]?.closed) {
     modal(`${head}<div class="q">오늘 출석은 마감되었어요.</div><div class="note">고칠 것이 있으면 선생님께 말씀하세요.</div><div class="btns"><button class="btn-sub" data-a="x">확인</button></div>`);
@@ -335,10 +394,20 @@ function tToday() {
   <h3>학생별 기록</h3>
   ${openN ? `<div class="row"><button class="tb p" data-a="bulkOut">참여 중 ${openN}명을 ${S.settings.end} 퇴실로 처리</button><span style="color:var(--sub)">퇴실을 안 누르고 간 학생용</span></div>` : ''}
   <table class="t"><tr><th>학생</th><th>첫 입실</th><th>마지막 퇴실</th><th>인정</th><th>상태</th><th></th></tr>${rows}</table>
+  ${failBox(d, src)}
   <h3>마감</h3>
   ${day.closed
     ? `<div class="t-info"><b>마감됨</b> ${esc(day.closedAt || '')} · 학생은 더 누를 수 없어요.</div><div class="row"><button class="tb" data-a="files">파일 다시 저장</button><button class="tb" data-a="printDay">오늘 출석부 인쇄</button><button class="tb d" data-a="reopen">마감 풀기</button></div>`
     : `<div class="row"><button class="tb p" data-a="close-day">오늘 마감·확정</button><button class="tb" data-a="printDay">오늘 출석부 인쇄</button></div><div style="color:var(--sub)">마감하면 일별·누적 CSV와 백업 파일 3개가 '내 파일 → 다운로드'에 저장돼요.</div>`}`;
+}
+function failBox(d, src) {
+  const list = (src.fails || []).filter(x => x.date === d);
+  if (!list.length) return S.settings.verify === false ? '<div class="t-info red">본인 확인(반·번호 입력)이 꺼져 있어요. 설정에서 켤 수 있어요.</div>' : '';
+  const nm = id => S.students.find(x => x.id === id);
+  const by = {};
+  list.forEach(x => (by[x.sid] ||= []).push(x));
+  return `<h3>반·번호 확인 실패 ${list.length}건</h3><div class="t-info red">다른 학생 이름을 누르고 틀린 반·번호를 넣었거나, 본인이 잘못 누른 경우예요. 3번 틀리면 그 이름은 1분 동안 잠겨요.</div>
+  <table class="t"><tr><th>누른 이름</th><th>실제 반·번호</th><th>넣은 값</th><th>시각</th></tr>${Object.entries(by).map(([id, xs]) => xs.map((x, i) => `<tr>${i ? '' : `<td rowspan="${xs.length}" class="l"><b>${esc(nm(id)?.name || '?')}</b></td><td rowspan="${xs.length}">${esc(nm(id) ? nm(id).cls + '반 ' + nm(id).num + '번' : '')}</td>`}<td>${esc(x.typed)}</td><td>${hm(x.time)}</td></tr>`).join('')).join('')}</table>`;
 }
 function editBox(s, d, src) {
   const voided = new Set(src.events.filter(e => e.type === 'void').map(e => e.target));
@@ -408,6 +477,7 @@ function tSettings() {
   <div class="row"><div><label>시작</label><input type="time" id="sStart" value="${st.start}"></div><div><label>끝</label><input type="time" id="sEnd" value="${st.end}"></div><div><label>지각 기준 (이 시각 다음부터 지각)</label><input type="time" id="sLate" value="${st.lateAfter}"></div></div>
   <label>이수 기준 (분) — 학생 화면에는 나오지 않아요</label><input type="number" id="sPass" min="0" step="10" value="${st.passMin ?? ''}" placeholder="분 단위로">
   <label>화면 제목</label><input type="text" id="sTitle" value="${esc(st.title)}">
+  <label class="check"><input type="checkbox" id="sVerify" ${st.verify !== false ? 'checked' : ''}> 본인 확인 — 이름을 누르면 자기 반·번호를 다시 넣어야 입실·퇴실돼요 (대리 출석·장난 방지)</label>
   <label>교사 PIN 바꾸기 (비워 두면 그대로)</label><input type="password" id="sPin" inputmode="numeric" maxlength="8" autocomplete="off">
   <div class="row"><button class="tb p" data-a="saveSettings">설정 저장</button><span id="setMsg" style="color:var(--green)"></span></div>
 
@@ -514,6 +584,7 @@ function saveSettings() {
   st.days = days; st.start = $('sStart').value || st.start; st.end = $('sEnd').value || st.end; st.lateAfter = $('sLate').value || st.lateAfter;
   const p = $('sPass').value.trim(); st.passMin = p ? Math.max(0, parseInt(p, 10)) : null;
   st.title = $('sTitle').value.trim() || '한국사 보장지도';
+  st.verify = $('sVerify').checked;
   const pin = $('sPin').value.trim();
   if (pin) { if (!/^\d{4,8}$/.test(pin)) { alert('PIN은 숫자 4~8자리예요.'); return; } st.pin = pin; }
   save(); document.activeElement?.blur(); renderTeacher(); renderTop();
