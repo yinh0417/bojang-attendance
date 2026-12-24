@@ -114,7 +114,7 @@ table.t th{background:#f5f6f8;font-weight:700;color:var(--sub);font-size:13px}
 table.t td.l{text-align:left}
 table.t tr.risk td{color:var(--red);font-weight:700}
 table.t tr.pass td.r{color:var(--green);font-weight:700}
-.tag{display:inline-block;border-radius:6px;padding:2px 7px;font-size:13px;font-weight:700}
+.tag{display:inline-block;border-radius:999px;padding:2px 9px;font-size:13px;font-weight:700;background:#eef1f4;color:#5f6670}
 .tag.in{background:var(--blue-l);color:var(--blue-d)}.tag.late{background:#fff4d6;color:#6b4a00}.tag.abs{background:var(--red-l);color:var(--red)}.tag.done{background:var(--gray-l);color:var(--sub)}
 .tb{border:1px solid #d9dde3;background:#fff;border-radius:9px;padding:8px 14px;font-size:15px}
 .tb.p{background:var(--blue);border-color:var(--blue);color:#fff;font-weight:700}

@@ -321,7 +321,7 @@ function tToday() {
   const rows = S.students.map(s => {
     const ds = dayStat(src.events, d, s.id, live);
     const stt = statusOf(ds, d, true);
-    const tag = ds.state === 'in' ? '<span class="tag in">참여 중</span>' : ds.state === 'done' ? '<span class="tag done">귀가</span>' : '';
+    const tag = ds.state === 'in' ? '<span class="tag in">참여 중</span>' : ds.state === 'done' ? '<span class="tag done">귀가</span>' : stt === '미입실' ? '<span class="tag">미입실</span>' : '';
     const lt = stt === '지각' ? ' <span class="tag late">지각</span>' : stt === '결석' ? ' <span class="tag abs">결석</span>' : '';
     let tr = `<tr><td class="l"><b>${esc(s.name)}</b> <span style="color:var(--sub)">${esc(stLabel(s))}</span></td><td>${ds.firstIn ? hm(ds.firstIn.time) : '-'}</td><td>${ds.lastOut ? hm(ds.lastOut.time) : '-'}</td><td>${dur(ds.credit)}</td><td>${tag}${lt}</td><td><button class="tb s" data-edit="${esc(s.id)}">${editSid === s.id ? '닫기' : '고치기'}</button></td></tr>`;
     if (editSid === s.id) tr += `<tr><td colspan="6">${editBox(s, d, src)}</td></tr>`;
